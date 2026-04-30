@@ -154,30 +154,37 @@ def forgot_password():
 
 @app.route('/api/reset-password/<token>', methods=['POST'])
 def handle_reset_password(token):
-    data = request.get_json()
-    new_password = data.get('password', '')
+    # Check if data is coming from a JSON request or an HTML Form
+    if request.is_json:
+        data = request.get_json()
+        new_password = data.get('password', '')
+    else:
+        new_password = request.form.get('password', '')
 
-    # Enhanced Security: Enforce password rules even during reset[cite: 1, 2]
-    if len(new_password) < 8:
+    # Basic Validation[cite: 7]
+    if not new_password or len(new_password) < 8:
         return jsonify({"message": "Password must be at least 8 characters"}), 400
 
     reset_record = PasswordResetToken.query.filter_by(token=token).first()
 
-    # Verify token exists and has not expired[cite: 1, 2]
+    # Verify token exists and has not expired[cite: 7]
     if not reset_record or reset_record.expiry_time.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
         return jsonify({"message": "Invalid or expired token"}), 400
 
     admin = Admin.query.filter_by(email=reset_record.email).first()
 
     if admin:
+        # Hash new password and save[cite: 7]
         admin.password = bcrypt.generate_password_hash(new_password).decode('utf-8')
-        # Invalidate token after use
         db.session.delete(reset_record)
         db.session.commit()
+
+        # If it was an HTML form, you might want to return a simple string or redirect
+        if not request.is_json:
+            return "Password updated successfully! You can now log in."
         return jsonify({"message": "Password updated successfully"}), 200
 
     return jsonify({"message": "Something went wrong"}), 500
-
 
 # --- US-2.1: FETCH OPPORTUNITIES ---
 @app.route('/api/opportunities', methods=['GET'])
@@ -222,6 +229,20 @@ def delete_opportunity(id):
         db.session.commit()
         return jsonify({"message": "Deleted"}), 200
     return jsonify({"message": "Not found"}), 404
+
+
+# --- US-1.3: GET ROUTE TO SHOW THE RESET PAGE ---
+@app.route('/reset-password/<token>', methods=['GET'])
+def show_reset_page(token):
+    # Verify the token exists in the database and is not expired
+    reset_record = PasswordResetToken.query.filter_by(token=token).first()
+
+    if not reset_record or reset_record.expiry_time.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
+        # If token is invalid or expired, redirect home with an error[cite: 7]
+        return "Invalid or expired reset link. Please request a new one.", 400
+
+    # If valid, show the HTML page and pass the token to the template
+    return render_template('reset_password.html', token=token)
 
 
 # --- US-2.5: EDIT AN OPPORTUNITY ---
